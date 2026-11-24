@@ -65,7 +65,7 @@ Chyby: `{ error: { code, message } }` – `400 VALIDATION_ERROR`, `404 NOT_FOUND
 
 ## Oba – hned na začátku
 
-- [ ] Spustit databáze: `~/Projects/bbsy-environment/compose.yaml` → `docker compose up -d --wait` → obě služby `healthy` (každý na svém notebooku)
+- [ ] Spustit databáze: `~/Projects/Hackathon Trial/bbsy-environment/compose.yaml` → `docker compose up -d --wait` → obě služby `healthy` (každý na svém notebooku; Samir ✅)
 - [ ] Tomáš: `git clone`, `npm install`, `cp .env.example .env`
 
 ## Samir – databáze a data
