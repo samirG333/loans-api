@@ -63,19 +63,24 @@ API:
 
 Chyby: `{ error: { code, message } }` – `400 VALIDATION_ERROR`, `404 NOT_FOUND`, `409 ITEM_UNAVAILABLE`.
 
+## Oba – hned na začátku
+
+- [ ] Spustit databáze: `~/Projects/bbsy-environment/compose.yaml` → `docker compose up -d --wait` → obě služby `healthy` (každý na svém notebooku)
+- [ ] Tomáš: `git clone`, `npm install`, `cp .env.example .env`
+
 ## Samir – databáze a data
 
-- [ ] **Hned první (~10 min):** `npm init`, `package.json` (`start`, `test`, `db:init`), instalace závislostí, prázdná struktura složek, `.env.example` → commit + push, ať může Tomáš začít
+- [x] **Hned první (~10 min):** `npm init`, `package.json` (`start`, `test`, `db:init`), instalace závislostí, prázdná struktura složek, `.env.example` → commit + push, ať může Tomáš začít
 - [ ] `src/config.js`, `src/db/postgres.js`, `src/db/mongo.js`
-- [ ] `scripts/init-db.js`: `CREATE TABLE IF NOT EXISTS users / items` (CHECK `total > 0`, `name` 1–120 znaků), seed s pevnými ID přes `ON CONFLICT DO NOTHING` (2 uživatelé, 2 položky, jedna s `total = 1`), smazání kolekce `loans` + index `{ userId: 1, createdAt: -1 }`
+- [ ] `scripts/init-db.js`: vlastní objekty oddělené od jiných projektů (Postgres schéma `vypujcky`, Mongo databáze `vypujcky`); `CREATE TABLE IF NOT EXISTS users / items` (CHECK `total > 0`, `name` 1–120 znaků a ne jen mezery), seed s pevnými ID přes `ON CONFLICT DO NOTHING` (2 uživatelé, 2 položky, jedna s `total = 1`), seed položky ověřit přes `itemSchema`, smazání kolekce `loans` + index `{ userId: 1, createdAt: -1 }`
 - [ ] 3 repositories podle tabulky výše
 - [ ] README: spuštění DB (`bbsy-environment`), konfigurace, `npm run db:init`
 
 ## Tomáš – HTTP, pravidla, test
 
-- [ ] `src/errors.js`, `src/schemas.js` (Zod: `userId`, `itemId` kladná celá čísla)
+- [ ] `src/errors.js`, `src/schemas.js` (Zod: `userId`, `itemId` kladná celá čísla; `itemSchema`: `name` 1–120 znaků a ne jen mezery, `total` kladné celé číslo – použije ho seed)
 - [ ] `src/services/itemService.js` (`available = total − počet výpůjček`)
-- [ ] `src/services/loanService.js`: ověř uživatele (404) → ověř položku (404) → `available <= 0` → 409 → vytvoř výpůjčku (ID a `createdAt` určuje server)
+- [ ] `src/services/loanService.js`: ověř uživatele (404) → ověř položku (404) → `available <= 0` → 409 → vytvoř výpůjčku (ID a `createdAt` určuje server); `listUserLoans` taky ověří uživatele (404)
 - [ ] `src/routes/index.js`, `src/app.js` (error middleware), `src/server.js`
 - [ ] `test/loanService.test.js`: fake repositories, `total = 1` a 1 existující výpůjčka → `createLoan` hodí `ConflictError` a `loanRepository.create` se **nezavolá**
 - [ ] README: příklady API (curl) a známá omezení
