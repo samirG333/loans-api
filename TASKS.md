@@ -118,38 +118,49 @@ Přihlášení: vlastní (`username` + heslo), uživatelé `alice`, `bob` (edito
 
 ### Rozhodnutí o databázích a rozhraní (HOTOVO – neměnit bez domluvy)
 
+Vychází ze stávajícího projektu: `users` a `items` jsou v PostgreSQL, `loans` v MongoDB (to chce zadání v bodu 2 a už to tak máme). Repositories zůstávají moduly s exportovanými funkcemi (`import * as loanRepository`).
+
 **Rozdělení entit**
 
 | Entita | Kde | Proč |
 |---|---|---|
-| `users`, `items`, `loans` | PostgreSQL (schéma `vypujcky`) | Limit `total` jde vynutit atomicky jen uvnitř jedné databáze. Položka a její výpůjčky proto musí být ve stejné DB a cizí klíče (`loans.item_id`, `loans.owner_id`) hlídá sama databáze |
-| `AuditEvent` | MongoDB (databáze `vypujcky`, kolekce `audit_events`) | Append-only události bez vazeb a bez transakčních nároků, čtou se podle `loanId` |
+| `users`, `items` | PostgreSQL, schéma `vypujcky` | Pevná struktura, `CHECK` pravidla (role, `total` 1–100, délka názvu), unikátní `username` |
+| `loans` | MongoDB, kolekce `loans` | Výpůjčky už v Mongu jsou; dokumenty se jen vkládají a čtou podle uživatele / položky |
+| `AuditEvent` | MongoDB, kolekce `audit_events` | Append-only události, čtou se podle `loanId` od nejstarší |
 
-Vazba `AuditEvent.loanId` / `actorId` → Postgres se ověřuje v aplikaci (service nejdřív najde výpůjčku, teprve pak zapíše audit).
+Vazby mezi databázemi (`loans.ownerId` → `users`, `loans.itemId` → `items`, `audit_events.loanId` → `loans`) se ověřují v aplikaci: service nejdřív najde uživatele a položku v Postgresu, teprve pak zapíše do Mongu.
 
-**Atomický limit `total`** (jen v Postgresu, v transakci): `SELECT ... FROM items WHERE id = $1 FOR UPDATE` zamkne řádek položky → spočítá `active` výpůjčky → když `count >= total`, vrátí „unavailable“, jinak `INSERT`. Dva souběžné požadavky na poslední kus se na zámku seřadí, uspěje jen první. Stejný zámek má `update` položky, aby `total` nešlo snížit pod počet aktivních výpůjček.
+**Atomický limit `total` – „kus se přidělí jen jednou“ (v Mongu, bez transakcí)**
+Každá aktivní výpůjčka drží číslo kusu `slot` (1 až `total`). Unikátní **částečný index** `{ itemId: 1, slot: 1 }` s `partialFilterExpression: { status: "active" }` databázi zakáže, aby dvě aktivní výpůjčky držely stejný kus. Vytvoření výpůjčky zkouší `insertOne` se `slot` 1, 2, … `total`; chyba duplicitního klíče (kód `11000`) znamená „kus je obsazený“, zkusí se další. Když jsou obsazené všechny, výsledek je „unavailable“ (409). Dva souběžné požadavky na poslední kus se utkají o stejný `slot` a unikátní index pustí jen jeden. Vrácení nastaví `status: "returned"`, výpůjčka vypadne z částečného indexu a kus je zase volný.
+Omezení: `total` žije v Postgresu, takže snížení `total` souběžně s vytvářením výpůjčky atomicky ošetřit nejde. Při snížení se kontroluje aktuální počet aktivních výpůjček (aplikačně) – zapsat do README jako známé omezení.
 
-**Indexy**: Postgres `loans(owner_id, created_at DESC)` pro výpis vlastních výpůjček, částečný `loans(item_id) WHERE status = 'active'` pro počítání aktivních výpůjček a pro výpůjčky položky; Mongo `audit_events({ loanId: 1, at: 1 })` pro čtení auditu od nejstaršího. Cena: každý zápis do tabulky / kolekce aktualizuje i index.
+**Indexy**
+- Mongo `loans`: unikátní částečný `{ itemId: 1, slot: 1 }` (pravidlo i rychlé hledání volného kusu), `{ ownerId: 1, createdAt: -1 }` (výpis vlastních výpůjček od nejnovější), `{ itemId: 1, status: 1 }` (počet aktivních výpůjček a výpůjčky položky)
+- Mongo `audit_events`: `{ loanId: 1, at: 1 }` (audit od nejstaršího)
+- Postgres: `users.username` UNIQUE (přihlášení), primární klíče
+- Cena: každý `insertOne` / změna `status` aktualizuje všechny indexy kolekce (pomalejší zápisy, víc místa). U nás se čte víc než píše a unikátní index je navíc nositelem pravidla
 
-**Selhání zápisu auditu**: audit se zapisuje až **po** commitu výpůjčky (mezi Postgresem a Mongem není společná transakce). Když zápis selže, výpůjčka zůstane platná, chyba se zaloguje a požadavek skončí úspěchem. Omezení zapsat do README: audit může při výpadku Mongo chybět. Opačné řešení (smazat výpůjčku zpět) by bylo křehčí.
+**Selhání zápisu auditu**: audit se zapisuje až **po** uložení výpůjčky (není společná transakce mezi kolekcemi / DB). Když zápis selže, výpůjčka zůstane platná, chyba se zaloguje a požadavek skončí úspěchem. Omezení zapsat do README: audit může při výpadku chybět.
 
-**Tvary dat**: `loan = { id, itemId, ownerId, status, createdAt }`, `item = { id, name, description, total, available }`, `user = { id, displayName, role }`, `auditEvent = { id, loanId, actorId, action, at }`. Všechna ID jsou čísla kromě `auditEvent.id` (Mongo `_id` jako string). `action` ∈ `loan.created`, `loan.returned`.
+**Tvary dat**: `loan = { id, itemId, ownerId, status, createdAt }` (`id` je string z Mongo `_id`, `slot` je interní a ven se nevrací), `item = { id, name, description, total }`, `user = { id, displayName, role }`, `auditEvent = { id, loanId, actorId, action, at }`. ID uživatelů a položek jsou čísla, ID výpůjček a auditu 24znakový hex string. `action` ∈ `loan.created`, `loan.returned`.
 
-**Repositories** (všechny async; pravidla jsou ve službách, repository jen vrací výsledek):
+**Repositories** (všechny async; pravidla jsou ve službách, repository jen vrací výsledek). Dostupnost `available = total − počet aktivních výpůjček` počítá `itemService`, jako dosud:
 
 | Funkce | Vrací |
 |---|---|
 | `userRepository.findById(id)` | `user` nebo `null` |
 | `userRepository.findByUsername(username)` | `user` + `passwordHash` nebo `null` (jen pro přihlášení) |
-| `itemRepository.findAll()` | `[item]` včetně `available` |
+| `itemRepository.findAll()` | `[item]` |
 | `itemRepository.findById(id)` | `item` nebo `null` |
 | `itemRepository.create({ name, description, total })` | `item` |
-| `itemRepository.update(id, patch)` | `{ status: "updated", item }` / `{ status: "not_found" }` / `{ status: "total_below_active" }` |
-| `loanRepository.createIfAvailable({ ownerId, itemId })` | `{ status: "created", loan }` / `{ status: "unavailable" }` / `{ status: "item_not_found" }` |
-| `loanRepository.markReturned(id)` | `loan`, nebo `null` když výpůjčka neexistuje nebo už není `active` |
+| `itemRepository.update(id, patch)` | `item` nebo `null` (neexistuje) |
+| `loanRepository.createIfAvailable({ ownerId, itemId, total })` | `{ status: "created", loan }` nebo `{ status: "unavailable" }` |
+| `loanRepository.markReturned(id)` | `loan`, nebo `null` když neexistuje nebo už není `active` |
 | `loanRepository.findById(id)` | `loan` nebo `null` |
 | `loanRepository.findByOwner(ownerId)` | `[loan]` od nejnovější |
 | `loanRepository.findByItemId(itemId)` | `[loan]` od nejnovější |
+| `loanRepository.countActiveByItemId(itemId)` | `number` |
+| `loanRepository.countActiveGroupedByItem()` | `Map<itemId, count>` |
 | `auditRepository.append({ loanId, actorId, action })` | `auditEvent` (`at` doplní repository) |
 | `auditRepository.findByLoanId(loanId)` | `[auditEvent]` od nejstaršího |
 
@@ -175,24 +186,23 @@ Cizí nebo neexistující výpůjčka dává běžnému uživateli vždy stejné
 
 ### Samir – databáze, data, atomicita
 
-- [ ] `scripts/init-db.js`: tabulky `users` (role, username UNIQUE, password_hash), `items` (description, `total` CHECK 1–100), `loans` (FK na users a items, `status` CHECK, `created_at`) s `CHECK` pravidly; kolekce `audit_events`; vše opakovatelné
+- [ ] `scripts/init-db.js` – Postgres: `DROP SCHEMA IF EXISTS vypujcky CASCADE` + znovu vytvořit; tabulky `users` (role, `username` UNIQUE, `password_hash`) a `items` (`description`, `total` CHECK 1–100) s `CHECK` pravidly
+- [ ] `scripts/init-db.js` – Mongo: smazat jen `loans` a `audit_events` (vlastní kolekce), vytvořit indexy z rozhodnutí výše (unikátní částečný `{ itemId, slot }`, `{ ownerId, createdAt }`, `{ itemId, status }`, `audit_events { loanId, at }`)
 - [ ] Seed: `alice`, `bob`, `viewer`, `admin` s heslem `demo-pass` jako hash (používá `src/auth/password.js` od Tomáše – **ten push dřív, než se do toho pustím**), pár položek s popisem, jedna s `total = 1`
-- [ ] Indexy podle dotazů, např. Postgres `loans(owner_id, created_at DESC)` a částečný `loans(item_id) WHERE status = 'active'`, Mongo `audit_events({ loanId: 1, at: 1 })`. U každého umět říct, jaký dotaz zrychluje a jak zpomaluje zápisy
-- [ ] `loanRepository` (Postgres): `createIfAvailable({ ownerId, itemId })` **atomicky** (transakce + zámek na položce, nebo podmíněný INSERT), `markReturned(loanId)` jen z `active` (0 řádků = už vráceno), `findByOwner`, `findById`, `findByItemId`
-- [ ] `itemRepository`: `create`, `update` (snížení `total` pod počet aktivních výpůjček musí selhat **v databázi**, ne jen v kódu), `findAll` / `findById` včetně počtu volných kusů
-- [ ] `userRepository`: `findById`, `findByUsername` (včetně hashe, jen pro přihlášení)
-- [ ] `auditRepository` (Mongo): `append(event)`, `findByLoanId(loanId)` seřazeno **od nejstaršího**
-- [ ] `scripts/concurrency-check.js`: dva souběžné pokusy o poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
-- [ ] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění
+- [ ] `loanRepository` přepsat podle tabulky: `createIfAvailable` se `slot` a duplicitním klíčem, `markReturned`, `findById` (neplatné ObjectId → `null`), `findByOwner`, `findByItemId`, `countActive...`; pole `userId` se přejmenuje na `ownerId`
+- [ ] `userRepository` (role, `findByUsername`) a `itemRepository` (`description`, `create`, `update`)
+- [ ] `auditRepository` (Mongo): `append`, `findByLoanId` od nejstaršího
+- [ ] `scripts/concurrency-check.js`: dva souběžné `createIfAvailable` na poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
+- [ ] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění, atomicita přes `slot`
 
 ### Tomáš – přihlášení, pravidla, HTTP
 
 - [ ] **Nejdřív** `src/auth/password.js` (hash a ověření hesla, např. `node:crypto` scrypt) a pushnout, Samir ho potřebuje do seedu
 - [ ] Přihlášení: `POST /auth/login` (`username`, `password`) → JWT s krátkou expirací (zdokumentovat), tajný klíč z `.env`; `GET /auth/me` (identita a role). Odhlášení = klient zahodí token (zdokumentovat)
 - [ ] Middleware `authenticate` (chybí / neplatný token → 401) a `requireRole` (nedostatečná role → 403)
-- [ ] Zod schémata všech vstupů včetně ID a parametrů, `.strict()`, jednotný formát chyb `{ error: { code, message } }` pro 400, 401, 403, 404, 409, 500
+- [ ] Zod schémata všech vstupů včetně ID a parametrů (ID výpůjčky = 24znakový hex string), `.strict()`, jednotný formát chyb `{ error: { code, message } }` pro 400, 401, 403, 404, 409, 500
 - [ ] `loanService`: vytvoření výpůjčky (vlastník z tokenu, jen editor), výpis a detail vlastních, vrácení vlastní aktivní (druhé vrácení → 409); cizí nebo neexistující → stejné 404
-- [ ] `itemService`: katalog s dostupností, admin vytvoří a upraví položku, admin vidí výpůjčky položky
+- [ ] `itemService`: katalog s dostupností, admin vytvoří a upraví položku (snížení `total` pod počet aktivních výpůjček odmítne službou), admin vidí výpůjčky položky
 - [ ] `auditService`: zapíše událost při vytvoření a vrácení výpůjčky (`action` = provedená operace, `at` určuje server); čtení audit eventů vlastníkem výpůjčky nebo adminem, od nejstaršího; bez hesel a tokenů
 - [ ] Routes a `app.js` podle dohodnutého rozdělení public / protected
 - [ ] `docs/openapi.yaml`: operace, vstupy a výstupy, validace, autentizace, public/protected, chyby; musí odpovídat implementaci
