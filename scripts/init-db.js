@@ -13,8 +13,18 @@ const users = [
 ];
 
 const items = [
-  { id: 1, name: "Projektor", total: 2 },
-  { id: 2, name: "Kamera", total: 1 },
+  {
+    id: 1,
+    name: "Projektor",
+    description: "Full HD projector with HDMI cable",
+    total: 2,
+  },
+  {
+    id: 2,
+    name: "Kamera",
+    description: "Mirrorless camera with a spare battery",
+    total: 1,
+  },
 ];
 
 try {
@@ -36,12 +46,13 @@ try {
 `);
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS vypujcky.items (
-      id INTEGER PRIMARY KEY,
-      name VARCHAR(120) NOT NULL CHECK (length(trim(name)) > 0),
-      total INTEGER NOT NULL CHECK (total > 0)
-    )
-  `);
+  CREATE TABLE vypujcky.items (
+    id          INTEGER PRIMARY KEY,
+    name        VARCHAR(120) NOT NULL CHECK (length(trim(name)) > 0),
+    description TEXT NOT NULL DEFAULT '' CHECK (char_length(description) <= 1000),
+    total       INTEGER NOT NULL CHECK (total BETWEEN 1 AND 100)
+  )
+`);
 
   for (const user of users) {
     const passwordHash = await hashPassword(DEMO_PASSWORD);
@@ -52,15 +63,12 @@ try {
       [user.id, user.displayName, user.role, user.username, passwordHash],
     );
   }
-  
+
   for (const item of items) {
     await pool.query(
-      `INSERT INTO vypujcky.items (id, name, total)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (id) DO UPDATE
-       SET name = EXCLUDED.name,
-           total = EXCLUDED.total`,
-      [item.id, item.name, item.total],
+      `INSERT INTO vypujcky.items (id, name, description, total)
+     VALUES ($1, $2, $3, $4)`,
+      [item.id, item.name, item.description, item.total],
     );
   }
 
