@@ -1,10 +1,15 @@
 import { pool } from "../src/db/postgres.js";
 import { mongoClient, mongoDb } from "../src/db/mongo.js";
 import { itemSchema } from "../src/schemas.js";
+import { hashPassword } from "../src/auth/password.js";
+
+const DEMO_PASSWORD = "demo-pass";
 
 const users = [
-  { id: 1, displayName: "Alice" },
-  { id: 2, displayName: "Bob" },
+  { id: 1, displayName: "Alice", role: "editor", username: "alice" },
+  { id: 2, displayName: "Bob", role: "editor", username: "bob" },
+  { id: 3, displayName: "Viewer", role: "viewer", username: "viewer" },
+  { id: 4, displayName: "Admin", role: "admin", username: "admin" },
 ];
 
 const items = [
@@ -17,14 +22,18 @@ try {
     itemSchema.parse(item);
   }
 
-  await pool.query("CREATE SCHEMA IF NOT EXISTS vypujcky");
+  await pool.query("DROP SCHEMA IF EXISTS vypujcky CASCADE");
+  await pool.query("CREATE SCHEMA vypujcky");
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS vypujcky.users (
-      id INTEGER PRIMARY KEY,
-      display_name TEXT NOT NULL
-    )
-  `);
+  CREATE TABLE vypujcky.users (
+    id            INTEGER PRIMARY KEY,
+    display_name  TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
+    role          TEXT NOT NULL CHECK (role IN ('editor', 'viewer', 'admin')),
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL
+  )
+`);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS vypujcky.items (
@@ -35,15 +44,15 @@ try {
   `);
 
   for (const user of users) {
+    const passwordHash = await hashPassword(DEMO_PASSWORD);
+
     await pool.query(
-      `INSERT INTO vypujcky.users (id, display_name)
-       VALUES ($1, $2)
-       ON CONFLICT (id) DO UPDATE
-       SET display_name = EXCLUDED.display_name`,
-      [user.id, user.displayName],
+      `INSERT INTO vypujcky.users (id, display_name, role, username, password_hash)
+     VALUES ($1, $2, $3, $4, $5)`,
+      [user.id, user.displayName, user.role, user.username, passwordHash],
     );
   }
-
+  
   for (const item of items) {
     await pool.query(
       `INSERT INTO vypujcky.items (id, name, total)
