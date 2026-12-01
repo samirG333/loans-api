@@ -92,49 +92,75 @@ Chyby: `{ error: { code, message } }` – `400 VALIDATION_ERROR`, `404 NOT_FOUND
 - [ ] Umět vysvětlit: validace = Zod v routes + pravidla v services; tok dat routes → services → repositories → DB
 - [ ] Bonus: souběh na poslední kus (dva současné `POST /loans` projdou oba – proč a jak to řešit)
 
-## Fáze 2 – pokračování podle zadání učitele
+## Fáze 2 – plné zadání (ukázka hackathonu: role, přihlášení, vrácení, audit)
 
-Zdroj: `Hackathon Trial Assignment.pdf`. Část „Ukázka plného zadání hackathonu“ (role, JWT, audit, 210 min) je jen ukázka formy hackathonu, **na trialu se nedělá**.
+Zdroj: `Hackathon Trial Assignment - extended.pdf`, část „Ukázka plného zadání hackathonu“. Rozhraní z fáze 1 výše se tím mění (vlastník výpůjčky se bere z tokenu, ne z těla požadavku) – **nové rozhraní repositories se domlouvá hned na začátku**.
 
-| Bod zadání | Stav |
+Pravidla zadání, která platí pro všechno níže:
+- kód, komentáře, schémata, texty API a testy **anglicky**, dokumentace může být česky
+- veřejné Git repo, žádná tajemství v repu (`.env` je v `.gitignore`, v `.env.example` jen placeholder)
+- každý z nás musí rozumět celému řešení; při prezentaci odpovídá každý zvlášť bez AI
+
+### Datový model (podle zadání)
+
+| Entita | Atributy a pravidla |
 |---|---|
-| 1. Model User / Item / Loan, `name` 1–120 bez samých mezer, `total` kladné celé | ✅ |
-| 2. Users + items v Postgresu, loans v Mongu, opakovatelný init + seed, vazby ověřené v aplikaci | ✅ |
-| 3. API: health, katalog s `available`, výpůjčka, výpůjčky uživatele; ID a čas určuje server | ✅ |
-| 4. Validace schématem, srozumitelné chyby, `available` při postupném použití neklesne pod 0 | ✅ |
-| 5. Oddělené vrstvy + unit test „při nulové dostupnosti se výpůjčka nevytvoří“ | ✅ |
-| 6. **Plán dotazu MongoDB před a po vytvoření indexu** | ❌ chybí |
-| README: spuštění, konfigurace obou DB, příprava dat, příklady API, **známá omezení** | ⚠️ omezení a architektura zmizely při přepisu README |
+| User | `id`, `displayName`, `role` (`editor` / `viewer` / `admin`), `username`, `passwordHash` |
+| Item | `id`, `name` (1–120 znaků, ne jen mezery), `description` (max 1000), `total` (1–100, celé číslo) |
+| Loan | `id`, `itemId` → Item, `ownerId` → User, `status` (`active` / `returned`), `createdAt` |
+| AuditEvent | `id`, `loanId`, `actorId` → User, `action`, `at` |
 
-### Samir – plán dotazu MongoDB (bod 6, data a skript)
+Pravidla: ID, vlastníka a čas určuje server. Nová výpůjčka je `active`. Klient nesmí měnit roli ani vlastníka. Vstupy nesmí obsahovat nepovolená pole (Zod `.strict()`). Aktivních výpůjček položky nesmí být víc než `total`, ani při souběhu. `total` nelze snížit pod počet aktivních výpůjček. Vrácení je jednorázový přechod `active` → `returned`, opakované vrácení se odmítne. Cizí a neexistující výpůjčka musí mít pro běžného uživatele **stejnou** chybovou odpověď (404).
 
-- [ ] `scripts/explain-loans.js` + skript `"db:explain"` v `package.json` (stejně jako `db:init`: `node --env-file-if-exists=.env ...`)
-- [ ] **Vlastní kolekce** `loans_plan` v databázi `vypujcky` – ne `loans` (testovací data by rozbila `available` v API) a ne `trial_plan_loans` z příkladu učitele. Opakovatelné: skript na začátku smaže **jen** `loans_plan` a vytvoří ji znovu; cizí kolekce ani indexy nemazat
-- [ ] Data: 10 000 dokumentů stejného tvaru jako v aplikaci `{ userId, itemId, createdAt }`, `userId` jako **číslo**. 10 z nich patří **skutečnému uživateli `1` (Alice ze seedu)**, ostatní ID mimo seed (např. `1000 + i`). `createdAt` různé časy, ať má řazení smysl
-- [ ] Dotaz = **skutečný aplikační dotaz** z `loanRepository.findByUserId`: `find({ userId: 1 }).sort({ createdAt: -1 })`
-- [ ] Před indexem: `getIndexes()` (jen `_id_`) → `explain("executionStats")` → uložit do `docs/plans/mongo-before.json`
-- [ ] `createIndex({ userId: 1, createdAt: -1 }, { name: "loans_plan_user_created_idx" })` → stejný `explain` → `docs/plans/mongo-after.json`
-- [ ] Skript vypíše krátké shrnutí obou běhů: stages vítězného plánu (`COLLSCAN`/`SORT` vs. `IXSCAN`/`FETCH`), `nReturned`, `totalKeysExamined`, `totalDocsExamined`
-- [ ] Úklid: smazat omylem commitnutý soubor `"use(\"vypujcky\");.js"`; u `loans.mongodb.js` se domluvit, jestli zůstane jako playground
+Oprávnění: editor vidí katalog, vytvoří a vidí vlastní výpůjčky a vlastní aktivní vrátí. Viewer čte katalog a své výpůjčky. Admin vytváří a upravuje položky a vidí jejich výpůjčky.
 
-### Tomáš – vysvětlení plánů a README
+Přihlášení: vlastní (`username` + heslo), uživatelé `alice`, `bob` (editor), `viewer` (viewer), `admin` (admin), heslo `demo-pass` uložené jako hash. Chráněné operace přes JWT (bearer token v hlavičce `Authorization`, nikdy v URL; server ověřuje podpis a expiraci).
 
-- [ ] README sekce „Plán dotazu (MongoDB)“: jak spustit (`npm run db:explain`), tabulka před/po **ze skutečného běhu** (stage, `nReturned`, `totalKeysExamined`, `totalDocsExamined`), odkaz na `docs/plans/*.json`
-- [ ] Vysvětlení v README: před = `COLLSCAN` přes všech 10 000 dokumentů + řazení v paměti (`SORT`); po = `IXSCAN` → `FETCH`, prozkoumá jen ~10 klíčů a 10 dokumentů a řazení odpadne, protože index má i `createdAt: -1`. Popsat, co **skutečně** nastalo – plánovač index použít nemusí, časy z jednoho běhu nejsou měření výkonu
-- [ ] Dopad indexu na zápisy a místo: každý `insertOne` do výpůjček aktualizuje i index (pomalejší zápis, víc místa na disku); u nás převažuje čtení „moje výpůjčky“, takže se vyplatí
-- [ ] Umět vysvětlit pořadí polí indexu: `userId` (rovnost) první, `createdAt` (řazení) druhé – a že stejný index vytváří `init-db.js` na kolekci `loans`
-- [ ] README: vrátit sekce „Architektura“ (routes → services → repositories → DB, validace = Zod v routes + pravidla v services) a „Známá omezení“ (souběh na poslední kus, `userId` posílá klient = není autentizace, nejde vrátit výpůjčku, bez stránkování)
+### Rozhodnutí hned na začátku (spolu, ~15 min)
 
-### Spolu – ukázka (podle „Co připravit k ukázce“)
+- [ ] **Rozdělení entit mezi databáze a proč.** Doporučení: `users`, `items` **i `loans` v PostgreSQL** (limit `total` jde vynutit atomicky jen uvnitř jedné databáze, např. transakcí se `SELECT ... FOR UPDATE` na řádku položky), `AuditEvent` v MongoDB (append-only události). Pozor: tím se výpůjčky stěhují z Mongu do Postgresu a přepisuje se `loanRepository`
+- [ ] **Nové rozhraní repositories** zapsat do tohoto souboru (nahradí tabulku z fáze 1), ať se dá pracovat paralelně
+- [ ] Co se stane, když selže zápis auditu (zapsat do `architecture.md`; simulace ani test selhání nejsou povinné)
+- [ ] Které operace jsou veřejné (`public`) a které chráněné (`protected`) a proč – tabulka do README / OpenAPI
 
-- [ ] Spuštění z čisté kopie podle README: `git clone` → `npm install` → `cp .env.example .env` → `docker compose up -d --wait` → `npm run db:init` → `npm start`
-- [ ] Pořadí dema: `GET /items` → výpůjčka posledního kusu (201) → další pokus (409) → `npm test` → `npm run db:explain` (oba plány)
-- [ ] Každý zvlášť umí vysvětlit: kde je validace, tok dat vrstvami, co ukazují oba plány a cena indexu při zápisech
+### Samir – databáze, data, atomicita
+
+- [ ] `scripts/init-db.js`: tabulky `users` (role, username UNIQUE, password_hash), `items` (description, `total` CHECK 1–100), `loans` (FK na users a items, `status` CHECK, `created_at`) s `CHECK` pravidly; kolekce `audit_events`; vše opakovatelné
+- [ ] Seed: `alice`, `bob`, `viewer`, `admin` s heslem `demo-pass` jako hash (používá `src/auth/password.js` od Tomáše – **ten push dřív, než se do toho pustím**), pár položek s popisem, jedna s `total = 1`
+- [ ] Indexy podle dotazů, např. Postgres `loans(owner_id, created_at DESC)` a částečný `loans(item_id) WHERE status = 'active'`, Mongo `audit_events({ loanId: 1, at: 1 })`. U každého umět říct, jaký dotaz zrychluje a jak zpomaluje zápisy
+- [ ] `loanRepository` (Postgres): `createIfAvailable({ ownerId, itemId })` **atomicky** (transakce + zámek na položce, nebo podmíněný INSERT), `markReturned(loanId)` jen z `active` (0 řádků = už vráceno), `findByOwner`, `findById`, `findByItemId`
+- [ ] `itemRepository`: `create`, `update` (snížení `total` pod počet aktivních výpůjček musí selhat **v databázi**, ne jen v kódu), `findAll` / `findById` včetně počtu volných kusů
+- [ ] `userRepository`: `findById`, `findByUsername` (včetně hashe, jen pro přihlášení)
+- [ ] `auditRepository` (Mongo): `append(event)`, `findByLoanId(loanId)` seřazeno **od nejstaršího**
+- [ ] `scripts/concurrency-check.js`: dva souběžné pokusy o poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
+- [ ] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění
+
+### Tomáš – přihlášení, pravidla, HTTP
+
+- [ ] **Nejdřív** `src/auth/password.js` (hash a ověření hesla, např. `node:crypto` scrypt) a pushnout, Samir ho potřebuje do seedu
+- [ ] Přihlášení: `POST /auth/login` (`username`, `password`) → JWT s krátkou expirací (zdokumentovat), tajný klíč z `.env`; `GET /auth/me` (identita a role). Odhlášení = klient zahodí token (zdokumentovat)
+- [ ] Middleware `authenticate` (chybí / neplatný token → 401) a `requireRole` (nedostatečná role → 403)
+- [ ] Zod schémata všech vstupů včetně ID a parametrů, `.strict()`, jednotný formát chyb `{ error: { code, message } }` pro 400, 401, 403, 404, 409, 500
+- [ ] `loanService`: vytvoření výpůjčky (vlastník z tokenu, jen editor), výpis a detail vlastních, vrácení vlastní aktivní (druhé vrácení → 409); cizí nebo neexistující → stejné 404
+- [ ] `itemService`: katalog s dostupností, admin vytvoří a upraví položku, admin vidí výpůjčky položky
+- [ ] `auditService`: zapíše událost při vytvoření a vrácení výpůjčky (`action` = provedená operace, `at` určuje server); čtení audit eventů vlastníkem výpůjčky nebo adminem, od nejstaršího; bez hesel a tokenů
+- [ ] Routes a `app.js` podle dohodnutého rozdělení public / protected
+- [ ] `docs/openapi.yaml`: operace, vstupy a výstupy, validace, autentizace, public/protected, chyby; musí odpovídat implementaci
+- [ ] Unit testy bez sítě a databáze (fake repositories): úspěšná operace, neplatný vstup, nepřihlášený přístup, zakázaná role, cizí vlastnictví, plus dvojité vrácení a překročení `total`
+
+### Spolu – dokumentace a ověření
+
+- [ ] Průchod skutečným API a oběma databázemi (přihlášení → katalog → výpůjčka posledního kusu → další pokus odmítnut → vrácení → audit), výsledky do README
+- [ ] `unit-test-scenarios.md`: krátká tabulka scénářů a jeden průchod přes API se skutečnými databázemi
+- [ ] `architecture.md` (cca 1 strana): architektura, technologie, modely a vazby, rozdělení SQL/Mongo, indexy, zdůvodnění rozhodnutí
+- [ ] `README.md`: spuštění z čisté kopie (`git clone` → `npm install` → `cp .env.example .env` → `docker compose up -d --wait` → `npm run db:init` → `npm start`) bez absolutních cest, přihlašovací údaje cvičných uživatelů, rozdělení práce, použití AI, ověření a omezení
+- [ ] Kontrola: žádná tajemství v repu, `npm start` a `npm test` fungují na čisté kopii, kód a komentáře anglicky
+- [ ] Příprava na prezentaci: každý zvlášť umí vysvětlit, kde je validace, jak data tečou vrstvami, proč je veřejná a chráněná část rozdělená právě takhle, jak se zajišťuje limit `total` při souběhu a jaký je dopad indexů na zápisy
 
 ### Pokud zbude čas
 
-- [ ] Tomáš: ochrana před dvěma souběžnými `POST /loans` na poslední kus – návrh + ověření skriptem se dvěma paralelními požadavky (uspět smí právě jeden). Atomicky jde pravidlo vynutit jen uvnitř jedné databáze: buď výpůjčky do Postgresu a transakce se `SELECT ... FOR UPDATE` na položce, nebo v Mongu podmíněný `findOneAndUpdate` na počítadle volných kusů. Mění rozhraní repositories → **domluvit se Samirem**
-- [ ] Samir: doplňující plán v Postgresu (`EXPLAIN (ANALYZE, BUFFERS)` před a po indexu) na vlastní tabulce, ne na `vypujcky.items`
+- [ ] Exekuční plán před indexem a po něm (`explain("executionStats")` v Mongu, `EXPLAIN (ANALYZE, BUFFERS)` v Postgresu) – podle zadání **volitelné**
+- [ ] Přihlášení přes IdP (GitHub, Google) s mapováním identity na `User` a roli
 
 ## Časový plán
 
