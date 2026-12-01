@@ -199,7 +199,7 @@ Cizí nebo neexistující výpůjčka dává běžnému uživateli vždy stejné
 
 - [x] **Nejdřív** `src/auth/password.js` (hash a ověření hesla, např. `node:crypto` scrypt) a pushnout, Samir ho potřebuje do seedu
 - [ ] Přihlášení: `POST /auth/login` (`username`, `password`) → JWT s krátkou expirací (zdokumentovat), tajný klíč z `.env`; `GET /auth/me` (identita a role). Odhlášení = klient zahodí token (zdokumentovat)
-- [ ] Middleware `authenticate` (chybí / neplatný token → 401) a `requireRole` (nedostatečná role → 403)
+- [x] Middleware `authenticate` (chybí / neplatný token → 401) a `requireRole` (nedostatečná role → 403)
 - [ ] Zod schémata všech vstupů včetně ID a parametrů (ID výpůjčky = 24znakový hex string), `.strict()`, jednotný formát chyb `{ error: { code, message } }` pro 400, 401, 403, 404, 409, 500
 - [ ] `loanService`: vytvoření výpůjčky (vlastník z tokenu, jen editor), výpis a detail vlastních, vrácení vlastní aktivní (druhé vrácení → 409); cizí nebo neexistující → stejné 404
 - [ ] `itemService`: katalog s dostupností, admin vytvoří a upraví položku (snížení `total` pod počet aktivních výpůjček odmítne službou), admin vidí výpůjčky položky

@@ -13,6 +13,18 @@ export class ValidationError extends AppError {
   }
 }
 
+export class UnauthorizedError extends AppError {
+  constructor(message = "Authentication required") {
+    super(401, "UNAUTHORIZED", message);
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(message = "Forbidden") {
+    super(403, "FORBIDDEN", message);
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(message) {
     super(404, "NOT_FOUND", message);
@@ -20,7 +32,7 @@ export class NotFoundError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(message) {
-    super(409, "ITEM_UNAVAILABLE", message);
+  constructor(message, code = "ITEM_UNAVAILABLE") {
+    super(409, code, message);
   }
 }
