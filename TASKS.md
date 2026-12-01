@@ -78,12 +78,12 @@ Chyby: `{ error: { code, message } }` – `400 VALIDATION_ERROR`, `404 NOT_FOUND
 
 ## Tomáš – HTTP, pravidla, test
 
-- [ ] `src/errors.js`, `src/schemas.js` (Zod: `userId`, `itemId` kladná celá čísla; `itemSchema`: `name` 1–120 znaků a ne jen mezery, `total` kladné celé číslo – použije ho seed)
-- [ ] `src/services/itemService.js` (`available = total − počet výpůjček`)
-- [ ] `src/services/loanService.js`: ověř uživatele (404) → ověř položku (404) → `available <= 0` → 409 → vytvoř výpůjčku (ID a `createdAt` určuje server); `listUserLoans` taky ověří uživatele (404)
-- [ ] `src/routes/index.js`, `src/app.js` (error middleware), `src/server.js`
-- [ ] `test/loanService.test.js`: fake repositories, `total = 1` a 1 existující výpůjčka → `createLoan` hodí `ConflictError` a `loanRepository.create` se **nezavolá**
-- [ ] README: příklady API (curl) a známá omezení
+- [x] `src/errors.js`, `src/schemas.js` (Zod: `userId`, `itemId` kladná celá čísla; `itemSchema`: `name` 1–120 znaků a ne jen mezery, `total` kladné celé číslo – použije ho seed)
+- [x] `src/services/itemService.js` (`available = total − počet výpůjček`)
+- [x] `src/services/loanService.js`: ověř uživatele (404) → ověř položku (404) → `available <= 0` → 409 → vytvoř výpůjčku (ID a `createdAt` určuje server); `listUserLoans` taky ověří uživatele (404)
+- [x] `src/routes/index.js`, `src/app.js` (error middleware), `src/server.js`
+- [x] `test/loanService.test.js`: fake repositories, `total = 1` a 1 existující výpůjčka → `createLoan` hodí `ConflictError` a `loanRepository.create` se **nezavolá**
+- [x] README: příklady API (curl) a známá omezení
 
 ## Spolu (posledních ~25 min)
 
