@@ -22,12 +22,81 @@ Testy: `npm test`. Zastavení databází: `docker compose stop`.
 
 Základní adresa: `http://localhost:3000`. Odpovědi jsou JSON.
 
-| Metoda a cesta | Co dělá | Úspěšná odpověď |
-|---|---|---|
-| `GET /health` | Ověří obě databáze. | **200**: `{"status":"ok","postgres":"ok","mongo":"ok"}` |
-| `GET /items` | Zobrazí katalog a volné kusy. | **200**: pole položek s `id`, `name`, `total`, `available`. |
-| `POST /loans` | Vypůjčí jeden kus. Tělo: `{"userId":1,"itemId":2}`. | **201**: objekt s `id`, `userId`, `itemId`, `createdAt`. ID a čas určuje server. |
-| `GET /users/1/loans` | Zobrazí výpůjčky uživatele 1 od nejnovějších. Číslo lze změnit. | **200**: pole výpůjček s `id`, `userId`, `itemId`, `createdAt`; bez výpůjček `[]`. |
+| Metoda | Endpoint | Co dělá | Úspěch | Vrací |
+|--------|----------|---------|--------|-------|
+| GET | `/health` | Ověří obě databáze. | **200** | Stav API a databází. |
+| GET | `/items` | Vypíše katalog. | **200** | Pole položek včetně `available`. |
+| POST | `/loans` | Vypůjčí jeden kus. | **201** | Vytvořenou výpůjčku. |
+| GET | `/users/:userId/loans` | Vypíše výpůjčky uživatele. | **200** | Pole výpůjček od nejnovějších, případně `[]`. |
+
+POST přijímá JSON s `userId` a `itemId`. Místo `:userId` v URL zadej číslo, například `/users/1/loans`.
+
+## Ukázky požadavků a odpovědí
+
+### GET /health
+
+Ověří připojení k oběma databázím. Odpověď **200 OK**:
+
+```json
+{
+  "status": "ok",
+  "postgres": "ok",
+  "mongo": "ok"
+}
+```
+
+### GET /items
+
+Vrátí katalog s počtem volných kusů. Odpověď **200 OK** po inicializaci:
+
+```json
+[
+  { "id": 1, "name": "Projektor", "total": 2, "available": 2 },
+  { "id": 2, "name": "Kamera", "total": 1, "available": 1 }
+]
+```
+
+### POST /loans
+
+Vypůjčí jeden kus. V Postmanu nastav **Body → raw → JSON**:
+
+```json
+{
+  "userId": 1,
+  "itemId": 2
+}
+```
+
+Odpověď **201 Created** (ID a čas generuje server; hodnoty jsou ukázkové):
+
+```json
+{
+  "id": "507f1f77bcf86cd799439011",
+  "userId": 1,
+  "itemId": 2,
+  "createdAt": "2026-12-01T10:30:00.000Z"
+}
+```
+
+Pokud už není volný kus, vrátí **409 ITEM_UNAVAILABLE**.
+
+### GET /users/:userId/loans
+
+Vrátí výpůjčky uživatele od nejnovějších. Místo `:userId` zadej ID, například `/users/1/loans`.
+Odpověď **200 OK** po předchozím půjčení Kamery:
+
+```json
+[
+  {
+    "id": "507f1f77bcf86cd799439011",
+    "userId": 1,
+    "itemId": 2,
+    "createdAt": "2026-12-01T10:30:00.000Z"
+  }
+]
+```
+
+Uživatel bez výpůjček dostane prázdné pole `[]`.
 
 ## Testování v Postmanu
 
