@@ -2,6 +2,33 @@ import { mongoDb } from "../db/mongo.js";
 
 const loans = mongoDb.collection("loans");
 
+function toLoan(document) {
+  return {
+    id: document._id.toString(),
+    itemId: document.itemId,
+    ownerId: document.ownerId,
+    status: document.status,
+    createdAt: document.createdAt,
+  };
+}
+
+const DUPLICATE_KEY = 11000;
+
+export async function createIfAvailable({ ownerId, itemId, total }) {
+  for (let slot = 1; slot <= total; slot++) {
+    const document = { itemId, ownerId, slot, status: "active", createdAt: new Date() };
+
+    try {
+      const result = await loans.insertOne(document);
+      return { status: "created", loan: toLoan({ ...document, _id: result.insertedId }) };
+    } catch (error) {
+      if (error.code !== DUPLICATE_KEY) throw error;
+    }
+  }
+
+  return { status: "unavailable" };
+}
+
 export async function countByItemId(itemId) {
   return loans.countDocuments({ itemId });
 }
