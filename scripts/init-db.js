@@ -74,11 +74,33 @@ try {
 
   await mongoClient.connect();
 
+  for (const name of ["loans", "audit_events"]) {
+    const existing = await mongoDb.listCollections({ name }).toArray();
+    if (existing.length > 0) await mongoDb.collection(name).drop();
+  }
+
   const loans = mongoDb.collection("loans");
 
-  await loans.createIndex({ userId: 1, createdAt: -1 });
+  await loans.createIndex(
+    { itemId: 1, slot: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { status: "active" },
+      name: "loans_item_slot_active_unique",
+    },
+  );
+  await loans.createIndex(
+    { ownerId: 1, createdAt: -1 },
+    { name: "loans_owner_created" },
+  );
+  await loans.createIndex(
+    { itemId: 1, status: 1 },
+    { name: "loans_item_status" },
+  );
 
-  await loans.deleteMany({});
+  await mongoDb
+    .collection("audit_events")
+    .createIndex({ loanId: 1, at: 1 }, { name: "audit_loan_at" });
 
   console.log("Databáze jsou připravené a seed data obnovená.");
 } catch (error) {
