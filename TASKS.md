@@ -189,8 +189,8 @@ Cizí nebo neexistující výpůjčka dává běžnému uživateli vždy stejné
 - [x] `scripts/init-db.js` – Postgres: `DROP SCHEMA IF EXISTS vypujcky CASCADE` + znovu vytvořit; tabulky `users` (role, `username` UNIQUE, `password_hash`) a `items` (`description`, `total` CHECK 1–100) s `CHECK` pravidly
 - [x] `scripts/init-db.js` – Mongo: smazat jen `loans` a `audit_events` (vlastní kolekce), vytvořit indexy z rozhodnutí výše (unikátní částečný `{ itemId, slot }`, `{ ownerId, createdAt }`, `{ itemId, status }`, `audit_events { loanId, at }`)
 - [x] Seed: `alice`, `bob`, `viewer`, `admin` s heslem `demo-pass` jako hash (používá `src/auth/password.js` od Tomáše – **ten push dřív, než se do toho pustím**), pár položek s popisem, jedna s `total = 1`
-- [] `loanRepository` přepsat podle tabulky: `createIfAvailable` se `slot` a duplicitním klíčem, `markReturned`, `findById` (neplatné ObjectId → `null`), `findByOwner`, `findByItemId`, `countActive...`; pole `userId` se přejmenuje na `ownerId`
-- [] `userRepository` (role, `findByUsername`) a `itemRepository` (`description`, `create`, `update`)
+- [x] `loanRepository` přepsat podle tabulky: `createIfAvailable` se `slot` a duplicitním klíčem, `markReturned`, `findById` (neplatné ObjectId → `null`), `findByOwner`, `findByItemId`, `countActive...`; pole `userId` se přejmenuje na `ownerId`
+- [x] `userRepository` (role, `findByUsername`) a `itemRepository` (`description`, `create`, `update`)
 - [] `auditRepository` (Mongo): `append`, `findByLoanId` od nejstaršího
 - [] `scripts/concurrency-check.js`: dva souběžné `createIfAvailable` na poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
 - [] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění, atomicita přes `slot`

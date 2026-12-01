@@ -47,7 +47,7 @@ try {
 
   await pool.query(`
   CREATE TABLE vypujcky.items (
-    id          INTEGER PRIMARY KEY,
+    id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name        VARCHAR(120) NOT NULL CHECK (length(trim(name)) > 0),
     description TEXT NOT NULL DEFAULT '' CHECK (char_length(description) <= 1000),
     total       INTEGER NOT NULL CHECK (total BETWEEN 1 AND 100)
@@ -66,9 +66,9 @@ try {
 
   for (const item of items) {
     await pool.query(
-      `INSERT INTO vypujcky.items (id, name, description, total)
-     VALUES ($1, $2, $3, $4)`,
-      [item.id, item.name, item.description, item.total],
+      `INSERT INTO vypujcky.items (name, description, total)
+     VALUES ($1, $2, $3)`,
+      [item.name, item.description, item.total],
     );
   }
 
