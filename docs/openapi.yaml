@@ -1,0 +1,748 @@
+openapi: 3.1.0
+info:
+  title: Vypujcky API
+  version: 2.0.0
+  description: |
+    Equipment loan management API with role-based access control, atomic stock limits, and loan audit history.
+
+    ## Authentication & Authorization
+    - **Public endpoints** (`security: []`): `GET /health` and `POST /auth/login`.
+    - **Protected endpoints**: All other endpoints require a valid HS256 JWT supplied in the `Authorization: Bearer <token>` header. Tokens passed in query parameters or other locations are ignored and rejected with `401 UNAUTHORIZED`.
+    - **Short JWT expiration**: Access tokens expire after `JWT_EXPIRES_IN_SECONDS` seconds (default `900` seconds / 15 minutes). The server verifies both signature and expiration on every protected request.
+    - **Stateless logout**: Authentication is stateless. There is no server-side logout endpoint or token revocation list; clients log out by discarding the stored access token.
+    - **Roles**:
+      - `editor`: Reads catalog items, creates and views own loans, returns own active loans, and reads audit events of own loans.
+      - `viewer`: Reads catalog items, views own loans, and reads audit events of own loans.
+      - `admin`: Reads catalog items, creates and updates items, lists loans for any item, and views any loan and its audit events.
+    - **Ownership protection**: For non-admin users, requesting a foreign loan or a non-existent loan on `GET /loans/{id}`, `POST /loans/{id}/return`, or `GET /loans/{id}/audit` always returns an identical `404 NOT_FOUND` response (`"Loan not found"`).
+
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Health
+    description: Service health checks (public)
+  - name: Auth
+    description: Authentication and current user identity
+  - name: Items
+    description: Equipment catalog and inventory management
+  - name: Loans
+    description: Loan creation, lookup, return, and audit history
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Check service and database health
+      description: Public endpoint. Verifies connectivity to PostgreSQL and MongoDB.
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: All dependencies are healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: ok
+                postgres: ok
+                mongo: ok
+        "503":
+          description: One or more dependencies are unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: error
+                postgres: ok
+                mongo: error
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate with username and password
+      description: Public endpoint. Verifies credentials and issues a short-lived Bearer JWT.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authentication succeeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated user
+      description: Protected endpoint. Available to any authenticated user (`editor`, `viewer`, `admin`).
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /items:
+    get:
+      tags: [Items]
+      summary: List all catalog items with availability
+      description: "Protected endpoint. Allowed roles: `editor`, `viewer`, `admin`."
+      operationId: listItems
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of catalog items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Item"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Items]
+      summary: Create a new catalog item
+      description: "Protected endpoint. Allowed roles: `admin`."
+      operationId: createItem
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateItemRequest"
+      responses:
+        "201":
+          description: Item created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /items/{id}:
+    get:
+      tags: [Items]
+      summary: Get a single catalog item with availability
+      description: "Protected endpoint. Allowed roles: `editor`, `viewer`, `admin`."
+      operationId: getItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      responses:
+        "200":
+          description: Item detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Items]
+      summary: Update an existing catalog item
+      description: |
+        Protected endpoint. Allowed roles: `admin`.
+        At least one field must be provided. Reducing `total` below the current number of active loans is rejected with `409 TOTAL_BELOW_ACTIVE_LOANS`.
+      operationId: updateItem
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateItemRequest"
+      responses:
+        "200":
+          description: Updated item with current availability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /items/{id}/loans:
+    get:
+      tags: [Items]
+      summary: List all loans for a catalog item
+      description: "Protected endpoint. Allowed roles: `admin`. Returned newest first."
+      operationId: listItemLoans
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      responses:
+        "200":
+          description: Loans associated with the item
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Loan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /loans:
+    get:
+      tags: [Loans]
+      summary: List authenticated user's own loans
+      description: "Protected endpoint. Allowed roles: `editor`, `viewer`. Returned newest first."
+      operationId: listOwnLoans
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Loans owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Loan"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Loans]
+      summary: Create a new active loan
+      description: |
+        Protected endpoint. Allowed roles: `editor`.
+        The loan owner is derived exclusively from the authenticated JWT subject; unknown request fields (such as `ownerId`) are rejected with `400 VALIDATION_ERROR`.
+        Records a `loan.created` audit event.
+      operationId: createLoan
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLoanRequest"
+      responses:
+        "201":
+          description: Loan created with status `active`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Loan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /loans/{id}:
+    get:
+      tags: [Loans]
+      summary: Get a loan by ID
+      description: |
+        Protected endpoint. Allowed roles: `editor`, `viewer`, `admin`.
+        Non-admin users may only access their own loans; requesting a foreign or non-existent loan returns an identical `404 NOT_FOUND` response.
+      operationId: getLoan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LoanId"
+      responses:
+        "200":
+          description: Loan detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Loan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /loans/{id}/return:
+    post:
+      tags: [Loans]
+      summary: Return an active loan
+      description: |
+        Protected endpoint. Allowed roles: `editor`.
+        Transitions an owned `active` loan to `returned` once and records a `loan.returned` audit event.
+        Requesting a foreign or non-existent loan returns an identical `404 NOT_FOUND` response.
+        Attempting to return an already returned loan fails with `409 ALREADY_RETURNED`.
+      operationId: returnLoan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LoanId"
+      responses:
+        "200":
+          description: Loan marked as returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Loan"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /loans/{id}/audit:
+    get:
+      tags: [Loans]
+      summary: List audit events for a loan
+      description: |
+        Protected endpoint. Allowed roles: `editor`, `viewer`, `admin`.
+        Returned in chronological order (oldest first).
+        Non-admin users may only read audit events of their own loans; requesting a foreign or non-existent loan returns an identical `404 NOT_FOUND` response.
+      operationId: listLoanAudit
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LoanId"
+      responses:
+        "200":
+          description: Chronological audit trail for the loan
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEvent"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Short-lived HS256 JWT issued by `POST /auth/login` (default lifetime 900 seconds).
+        Must be provided in the `Authorization: Bearer <token>` header.
+        Logout is stateless: discard the token on the client.
+
+  parameters:
+    ItemId:
+      name: id
+      in: path
+      required: true
+      description: Positive integer item identifier
+      schema:
+        type: string
+        pattern: "^[1-9]\\d*$"
+      example: "1"
+    LoanId:
+      name: id
+      in: path
+      required: true
+      description: 24-character hexadecimal loan identifier
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{24}$"
+      example: "507f1f77bcf86cd799439011"
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+        postgres:
+          type: string
+          enum: [ok, error]
+        mongo:
+          type: string
+          enum: [ok, error]
+      additionalProperties:
+        type: string
+        enum: [ok, error]
+
+    Role:
+      type: string
+      enum: [editor, viewer, admin]
+
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, role]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          example: 1
+        displayName:
+          type: string
+          example: Alice
+        role:
+          $ref: "#/components/schemas/Role"
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: alice
+        password:
+          type: string
+          minLength: 1
+          maxLength: 200
+          format: password
+          example: demo-pass
+
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          description: Signed HS256 JWT
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Token lifetime in seconds
+          example: 900
+        user:
+          $ref: "#/components/schemas/User"
+
+    Item:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, total, available]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          example: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Camera
+        description:
+          type: string
+          maxLength: 1000
+          example: 4K mirrorless camera
+        total:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 2
+        available:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 1
+
+    CreateItemRequest:
+      type: object
+      additionalProperties: false
+      required: [name, total]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: "\\S"
+          description: Non-blank item name (1-120 characters)
+          example: Microphone
+        description:
+          type: string
+          maxLength: 1000
+          default: ""
+          example: USB condenser microphone
+        total:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 3
+
+    UpdateItemRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: "\\S"
+          description: Non-blank item name (1-120 characters)
+        description:
+          type: string
+          maxLength: 1000
+        total:
+          type: integer
+          minimum: 1
+          maximum: 100
+
+    CreateLoanRequest:
+      type: object
+      additionalProperties: false
+      required: [itemId]
+      properties:
+        itemId:
+          type: integer
+          minimum: 1
+          example: 1
+
+    Loan:
+      type: object
+      additionalProperties: false
+      required: [id, itemId, ownerId, status, createdAt]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-fA-F]{24}$"
+          example: "507f1f77bcf86cd799439011"
+        itemId:
+          type: integer
+          minimum: 1
+          example: 1
+        ownerId:
+          type: integer
+          minimum: 1
+          example: 1
+        status:
+          type: string
+          enum: [active, returned]
+          example: active
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-01-01T10:00:00.000Z"
+
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, loanId, actorId, action, at]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-fA-F]{24}$"
+          example: "aaaaaaaaaaaaaaaaaaaaaaa1"
+        loanId:
+          type: string
+          pattern: "^[0-9a-fA-F]{24}$"
+          example: "507f1f77bcf86cd799439011"
+        actorId:
+          type: integer
+          minimum: 1
+          example: 1
+        action:
+          type: string
+          enum: [loan.created, loan.returned]
+          example: loan.created
+        at:
+          type: string
+          format: date-time
+          example: "2026-01-01T10:00:00.000Z"
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Machine-readable error code
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              description: Human-readable error message
+              example: Request body is not valid JSON
+
+  responses:
+    ValidationError:
+      description: Validation failed or request body is not valid JSON
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: "itemId: Invalid input"
+    UnauthorizedError:
+      description: Missing, invalid, or expired authentication credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Missing or invalid Authorization header
+    ForbiddenError:
+      description: Authenticated user lacks the required role for this operation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: FORBIDDEN
+              message: Insufficient permissions
+    NotFoundError:
+      description: Requested resource was not found (also returned for foreign loans to prevent existence disclosure)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: NOT_FOUND
+              message: Loan not found
+    ConflictError:
+      description: Business rule conflict (`ITEM_UNAVAILABLE`, `ALREADY_RETURNED`, or `TOTAL_BELOW_ACTIVE_LOANS`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            itemUnavailable:
+              summary: No units available
+              value:
+                error:
+                  code: ITEM_UNAVAILABLE
+                  message: Item is not available
+            alreadyReturned:
+              summary: Loan already returned
+              value:
+                error:
+                  code: ALREADY_RETURNED
+                  message: Loan has already been returned
+            totalBelowActiveLoans:
+              summary: Item total below active loans
+              value:
+                error:
+                  code: TOTAL_BELOW_ACTIVE_LOANS
+                  message: Cannot reduce total below the number of active loans
+    InternalError:
+      description: Unexpected internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Internal server error
