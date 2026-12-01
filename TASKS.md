@@ -116,12 +116,62 @@ Oprávnění: editor vidí katalog, vytvoří a vidí vlastní výpůjčky a vla
 
 Přihlášení: vlastní (`username` + heslo), uživatelé `alice`, `bob` (editor), `viewer` (viewer), `admin` (admin), heslo `demo-pass` uložené jako hash. Chráněné operace přes JWT (bearer token v hlavičce `Authorization`, nikdy v URL; server ověřuje podpis a expiraci).
 
-### Rozhodnutí hned na začátku (spolu, ~15 min)
+### Rozhodnutí o databázích a rozhraní (HOTOVO – neměnit bez domluvy)
 
-- [ ] **Rozdělení entit mezi databáze a proč.** Doporučení: `users`, `items` **i `loans` v PostgreSQL** (limit `total` jde vynutit atomicky jen uvnitř jedné databáze, např. transakcí se `SELECT ... FOR UPDATE` na řádku položky), `AuditEvent` v MongoDB (append-only události). Pozor: tím se výpůjčky stěhují z Mongu do Postgresu a přepisuje se `loanRepository`
-- [ ] **Nové rozhraní repositories** zapsat do tohoto souboru (nahradí tabulku z fáze 1), ať se dá pracovat paralelně
-- [ ] Co se stane, když selže zápis auditu (zapsat do `architecture.md`; simulace ani test selhání nejsou povinné)
-- [ ] Které operace jsou veřejné (`public`) a které chráněné (`protected`) a proč – tabulka do README / OpenAPI
+**Rozdělení entit**
+
+| Entita | Kde | Proč |
+|---|---|---|
+| `users`, `items`, `loans` | PostgreSQL (schéma `vypujcky`) | Limit `total` jde vynutit atomicky jen uvnitř jedné databáze. Položka a její výpůjčky proto musí být ve stejné DB a cizí klíče (`loans.item_id`, `loans.owner_id`) hlídá sama databáze |
+| `AuditEvent` | MongoDB (databáze `vypujcky`, kolekce `audit_events`) | Append-only události bez vazeb a bez transakčních nároků, čtou se podle `loanId` |
+
+Vazba `AuditEvent.loanId` / `actorId` → Postgres se ověřuje v aplikaci (service nejdřív najde výpůjčku, teprve pak zapíše audit).
+
+**Atomický limit `total`** (jen v Postgresu, v transakci): `SELECT ... FROM items WHERE id = $1 FOR UPDATE` zamkne řádek položky → spočítá `active` výpůjčky → když `count >= total`, vrátí „unavailable“, jinak `INSERT`. Dva souběžné požadavky na poslední kus se na zámku seřadí, uspěje jen první. Stejný zámek má `update` položky, aby `total` nešlo snížit pod počet aktivních výpůjček.
+
+**Indexy**: Postgres `loans(owner_id, created_at DESC)` pro výpis vlastních výpůjček, částečný `loans(item_id) WHERE status = 'active'` pro počítání aktivních výpůjček a pro výpůjčky položky; Mongo `audit_events({ loanId: 1, at: 1 })` pro čtení auditu od nejstaršího. Cena: každý zápis do tabulky / kolekce aktualizuje i index.
+
+**Selhání zápisu auditu**: audit se zapisuje až **po** commitu výpůjčky (mezi Postgresem a Mongem není společná transakce). Když zápis selže, výpůjčka zůstane platná, chyba se zaloguje a požadavek skončí úspěchem. Omezení zapsat do README: audit může při výpadku Mongo chybět. Opačné řešení (smazat výpůjčku zpět) by bylo křehčí.
+
+**Tvary dat**: `loan = { id, itemId, ownerId, status, createdAt }`, `item = { id, name, description, total, available }`, `user = { id, displayName, role }`, `auditEvent = { id, loanId, actorId, action, at }`. Všechna ID jsou čísla kromě `auditEvent.id` (Mongo `_id` jako string). `action` ∈ `loan.created`, `loan.returned`.
+
+**Repositories** (všechny async; pravidla jsou ve službách, repository jen vrací výsledek):
+
+| Funkce | Vrací |
+|---|---|
+| `userRepository.findById(id)` | `user` nebo `null` |
+| `userRepository.findByUsername(username)` | `user` + `passwordHash` nebo `null` (jen pro přihlášení) |
+| `itemRepository.findAll()` | `[item]` včetně `available` |
+| `itemRepository.findById(id)` | `item` nebo `null` |
+| `itemRepository.create({ name, description, total })` | `item` |
+| `itemRepository.update(id, patch)` | `{ status: "updated", item }` / `{ status: "not_found" }` / `{ status: "total_below_active" }` |
+| `loanRepository.createIfAvailable({ ownerId, itemId })` | `{ status: "created", loan }` / `{ status: "unavailable" }` / `{ status: "item_not_found" }` |
+| `loanRepository.markReturned(id)` | `loan`, nebo `null` když výpůjčka neexistuje nebo už není `active` |
+| `loanRepository.findById(id)` | `loan` nebo `null` |
+| `loanRepository.findByOwner(ownerId)` | `[loan]` od nejnovější |
+| `loanRepository.findByItemId(itemId)` | `[loan]` od nejnovější |
+| `auditRepository.append({ loanId, actorId, action })` | `auditEvent` (`at` doplní repository) |
+| `auditRepository.findByLoanId(loanId)` | `[auditEvent]` od nejstaršího |
+
+Služby dál dostávají repositories parametrem (`createLoanService({ userRepository, itemRepository, loanRepository, auditRepository })`), aby šly testovat bez databáze.
+
+**Veřejné a chráněné operace**
+
+| Metoda a cesta | Přístup | Kdo smí |
+|---|---|---|
+| `GET /health` | public | kdokoli |
+| `POST /auth/login` | public | kdokoli (přihlášení musí jít bez přihlášení) |
+| `GET /auth/me` | protected | každý přihlášený |
+| `GET /items`, `GET /items/:id` | protected | editor, viewer, admin |
+| `POST /loans` | protected | editor (vlastník se bere z tokenu) |
+| `GET /loans` | protected | editor, viewer (vlastní výpůjčky) |
+| `GET /loans/:id` | protected | vlastník nebo admin |
+| `POST /loans/:id/return` | protected | editor, jen vlastní aktivní |
+| `GET /loans/:id/audit` | protected | vlastník nebo admin, od nejstaršího |
+| `POST /items`, `PATCH /items/:id` | protected | admin |
+| `GET /items/:id/loans` | protected | admin |
+
+Cizí nebo neexistující výpůjčka dává běžnému uživateli vždy stejné `404 NOT_FOUND`. Zdůvodnění public / protected: katalog i výpůjčky jsou podle zadání vázané na roli, takže veřejné je jen to, co je nutné ke zjištění stavu služby a k přihlášení.
 
 ### Samir – databáze, data, atomicita
 
