@@ -1,65 +1,59 @@
+# Výpůjčky API
+
+Lokální backend půjčovny vybavení. Uživatelé a položky jsou v PostgreSQL, výpůjčky v MongoDB.
+
 ## Spuštění
 
-Potřebuješ Node.js 24 a spuštěný Docker Desktop.
+Potřebuješ Node.js 24 a Docker Desktop. Příkazy spouštěj ze složky `vypujcky-api`:
 
 ```bash
 npm install
 cp .env.example .env
-docker compose up -d --wait   # spustí PostgreSQL a MongoDB
-npm run db:init               # vytvoří tabulky a testovací data
-npm start                     # API na http://localhost:3000
+ docker compose up -d --wait
+npm run db:init
+npm start
 ```
 
-Testy:
+Konfigurace je v `.env`: `PORT`, `PG_URL`, `MONGO_URL` podle `.env.example`.
+`npm run db:init` obnoví seed (Alice 1, Bob 2; Projektor 1 se 2 kusy, Kamera 2 s 1 kusem) a smaže všechny výpůjčky.
+Testy: `npm test`. Zastavení databází: `docker compose stop`.
 
-```bash
-npm test
-```
+## Endpointy
 
-Zastavení databází: `docker compose stop`
+Základní adresa: `http://localhost:3000`. Odpovědi jsou JSON.
 
-## API – příklady
-
-ID uživatelů a položek odpovídají seed datům z `npm run db:init`.
-
-```bash
-# stav databází
-curl -s localhost:3000/health
-# {"status":"ok","postgres":"ok","mongo":"ok"}
-
-# katalog s počtem volných kusů
-curl -s localhost:3000/items
-# [{"id":1,"name":"...","total":3,"available":3}, ...]
-
-# výpůjčka → 201
-curl -s -X POST localhost:3000/loans \
-  -H 'Content-Type: application/json' \
-  -d '{"userId":1,"itemId":2}'
-# {"id":"...","userId":1,"itemId":2,"createdAt":"2026-12-01T10:00:00.000Z"}
-
-# poslední kus už je půjčený → 409
-# {"error":{"code":"ITEM_UNAVAILABLE","message":"Položka 2 není dostupná"}}
-
-# výpůjčky uživatele
-curl -s localhost:3000/users/1/loans
-```
-
-Chyby mají tvar `{ "error": { "code", "message" } }`:
-
-| Status | `code` | Kdy |
+| Metoda a cesta | Co dělá | Úspěšná odpověď |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | `userId` / `itemId` nejsou kladná celá čísla, neplatný JSON |
-| 404 | `NOT_FOUND` | uživatel nebo položka neexistuje, neznámá cesta |
-| 409 | `ITEM_UNAVAILABLE` | žádný volný kus |
+| `GET /health` | Ověří obě databáze. | **200**: `{"status":"ok","postgres":"ok","mongo":"ok"}` |
+| `GET /items` | Zobrazí katalog a volné kusy. | **200**: pole položek s `id`, `name`, `total`, `available`. |
+| `POST /loans` | Vypůjčí jeden kus. Tělo: `{"userId":1,"itemId":2}`. | **201**: objekt s `id`, `userId`, `itemId`, `createdAt`. ID a čas určuje server. |
+| `GET /users/1/loans` | Zobrazí výpůjčky uživatele 1 od nejnovějších. Číslo lze změnit. | **200**: pole výpůjček s `id`, `userId`, `itemId`, `createdAt`; bez výpůjček `[]`. |
 
-## Architektura
+## Testování v Postmanu
 
-`routes` (Zod validace vstupu, HTTP) → `services` (pravidla: existence, dostupnost) → `repositories` (SQL / Mongo dotazy) → DB.
-Services dostávají repositories parametrem, proto jdou testovat bez databáze (`npm test`).
+Nech běžet `npm start`. Pro každý požadavek vyber metodu, zadej celou adresu a klikni na **Send**.
 
-## Známá omezení
+1. `GET http://localhost:3000/health` → **200**, obě databáze `ok`.
+2. `GET http://localhost:3000/items` → **200**, po inicializaci Projektor `available: 2`, Kamera `available: 1`.
+3. `POST http://localhost:3000/loans` → vyber **Body → raw → JSON** a vlož:
 
-- **Souběh na poslední kus:** kontrola dostupnosti (`countByItemId`) a zápis (`create`) jsou dva samostatné kroky. Dva současné `POST /loans` na poslední kus můžou projít oba a `available` pak klesne pod nulu. Položky jsou v Postgresu a výpůjčky v Mongu, takže to nejde vyřešit jednou transakcí. Řešení: přesunout výpůjčky do Postgresu a zamknout položku (`SELECT ... FOR UPDATE`) v transakci, nebo v Mongu atomicky rezervovat počítadlo kusů (`findOneAndUpdate` s podmínkou `available > 0`).
-- Výpůjčky nejde vrátit (chybí endpoint), takže `available` jen klesá.
-- Žádná autentizace – kdokoli si může půjčit za kohokoli.
-- Žádné stránkování `GET /items` ani `GET /users/:userId/loans`.
+   ```json
+   { "userId": 1, "itemId": 2 }
+   ```
+
+   Očekávej **201** a vytvořenou výpůjčku. Postman má posílat `Content-Type: application/json`.
+4. Stejný POST odešli znovu → **409**, Kamera už není volná.
+5. `GET http://localhost:3000/users/1/loans` → **200**, pole s vytvořenou výpůjčkou.
+6. `GET http://localhost:3000/items` → Kamera má `available: 0`.
+
+## Chyby
+
+Tvar odpovědi: `{"error":{"code":"ITEM_UNAVAILABLE","message":"Položka 2 není dostupná"}}`.
+
+| Status | Kód | Příklad |
+|---|---|---|
+| **400** | `VALIDATION_ERROR` | ID není kladné celé číslo nebo tělo není platný JSON. |
+| **404** | `NOT_FOUND` | Uživatel nebo položka neexistuje. |
+| **409** | `ITEM_UNAVAILABLE` | Všechny kusy jsou vypůjčené. |
+
+`GET /health` vrací **503**, pokud některá databáze neodpovídá; její stav bude `error`.
