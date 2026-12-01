@@ -1,5 +1,6 @@
 import express from "express";
 import { createAuthenticate } from "./auth/middleware.js";
+import { createDocsRouter } from "./docs.js";
 import { AppError } from "./errors.js";
 import { createRouter } from "./routes/index.js";
 import { createAuditService } from "./services/auditService.js";
@@ -32,6 +33,7 @@ export function createApp({
 
   const app = express();
   app.use(express.json());
+  app.use(createDocsRouter());
   app.use(
     createRouter({
       authService,

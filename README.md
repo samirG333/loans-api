@@ -3,6 +3,7 @@
 Backend půjčovny vybavení v Node.js 24 (ESM) a Express 5 s autentizací přes JWT, rolovým řízením přístupu (RBAC) a auditním záznamem. Uživatelé a položky jsou uložené v PostgreSQL 17, výpůjčky a auditní události v MongoDB 8.
 
 - OpenAPI specifikace: [`docs/openapi.yaml`](docs/openapi.yaml)
+- Interaktivní dokumentace (Swagger UI): po `npm start` na <http://localhost:3000/docs> (tlačítkem **Authorize** zadejte token z `POST /auth/login`)
 - Architektura a datová vrstva: [`architecture.md`](architecture.md)
 - Přehled testovacích scénářů: [`unit-test-scenarios.md`](unit-test-scenarios.md)
 
