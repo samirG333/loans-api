@@ -192,8 +192,8 @@ Cizí nebo neexistující výpůjčka dává běžnému uživateli vždy stejné
 - [x] `loanRepository` přepsat podle tabulky: `createIfAvailable` se `slot` a duplicitním klíčem, `markReturned`, `findById` (neplatné ObjectId → `null`), `findByOwner`, `findByItemId`, `countActive...`; pole `userId` se přejmenuje na `ownerId`
 - [x] `userRepository` (role, `findByUsername`) a `itemRepository` (`description`, `create`, `update`)
 - [x] `auditRepository` (Mongo): `append`, `findByLoanId` od nejstaršího
-- [] `scripts/concurrency-check.js`: dva souběžné `createIfAvailable` na poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
-- [] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění, atomicita přes `slot`
+- [x] `scripts/concurrency-check.js`: dva souběžné `createIfAvailable` na poslední kus → uspět smí **právě jeden** (výsledek zapsat do README)
+- [x] `architecture.md`: část o datové vrstvě – rozdělení SQL/Mongo, vazby, indexy a jejich zdůvodnění, atomicita přes `slot`
 
 ### Tomáš – přihlášení, pravidla, HTTP
 
